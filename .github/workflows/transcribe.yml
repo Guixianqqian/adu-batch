@@ -1,0 +1,47 @@
+name: transcribe
+# 语音转写批处理：手动触发或被 Cloudflare Cron 经 repository_dispatch 触发
+# 输入：input_url 指向音频/视频直链；产物 SRT+TXT 上传为 Artifact（保留14天）
+on:
+  workflow_dispatch:
+    inputs:
+      input_url:
+        description: "音频/视频直链 URL"
+        required: true
+      model:
+        description: "whisper 模型"
+        default: "small"
+        type: choice
+        options: [tiny, base, small, medium]
+      language:
+        description: "语言代码，留空自动检测"
+        default: "zh"
+  repository_dispatch:
+    types: [transcribe]
+
+jobs:
+  transcribe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ffmpeg + faster-whisper
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          pip install -q faster-whisper
+      - name: Download input
+        env:
+          INPUT_URL: ${{ inputs.input_url || github.event.client_payload.input_url }}
+        run: |
+          mkdir -p work out
+          curl -L --fail -o work/input.media "$INPUT_URL"
+          ffmpeg -y -v error -i work/input.media -ar 16000 -ac 1 work/audio.wav
+      - name: Transcribe
+        env:
+          MODEL: ${{ inputs.model || github.event.client_payload.model || 'small' }}
+          LANG_CODE: ${{ inputs.language || github.event.client_payload.language || 'zh' }}
+        run: python3 scripts/transcribe.py work/audio.wav out "$MODEL" "$LANG_CODE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: transcript-${{ github.run_id }}
+          path: out/
+          retention-days: 14
